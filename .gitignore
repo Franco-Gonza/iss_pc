@@ -31,6 +31,8 @@ __pycache__/
 port/out/
 port/pgo/
 port/user/
+port/user-fg/
+port/play_dlss_fg.bat
 /game/
 port/dist/
 /bench/

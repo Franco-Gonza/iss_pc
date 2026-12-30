@@ -27,6 +27,7 @@ extern "C" int runtime_pause_menu_fitted_now(void);
 #include "core/perf_sampler.h"
 #include "imgui/friends_layer.h"
 #include "iss_temporal_upscaler.h"
+#include "iss_dlss_fg.h"
 #include "imgui/invitation_prompt_layer.h"
 #include "imgui/notifications_layer.h"
 #include "imgui/renderer/imgui_core.h"
@@ -534,6 +535,7 @@ Presenter::~Presenter() {
     Check(flip_scheduler.CommandBuffer().reset());
 
     const vk::Device device = instance.GetDevice();
+    DlssFg::ReleaseSwapchainSlots();
     for (auto& frame : present_frames) {
         vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyImageView(frame.image_view);
@@ -699,6 +701,8 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     texture_cache.UpdateImage(image_id);
 
     Frame* frame = GetRenderFrame();
+    DlssFg::BeginFrame(frame->id, Libraries::SystemService::IsSplashVisible(),
+                       frame->fg_token, frame->fg_valid);
 
     const auto frame_subresources = vk::ImageSubresourceRange{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -922,6 +926,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     frame->ready_tick = draw_scheduler.CurrentTick();
     SubmitInfo info{};
     draw_scheduler.Flush(info);
+    DlssFg::AfterRenderSubmit(frame->fg_token);
 
     // ISS_FRAMES_AHEAD=N (opt-in, 0/unset off; from SpartanPort's SPARTAN_FRAMES_AHEAD): the
     // command processor runs at most N guest frames ahead of the GPU, waiting here for the frame
@@ -1004,6 +1009,8 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     // Request a free presentation frame.
     Frame* frame = GetRenderFrame();
+    DlssFg::BeginFrame(frame->id, Libraries::SystemService::IsSplashVisible(),
+                       frame->fg_token, frame->fg_valid);
 
     auto& scheduler = present_thread ? present_scheduler : draw_scheduler;
     scheduler.EndRendering();
@@ -1187,6 +1194,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                                vk::PipelineStageFlagBits::eColorAttachmentOutput,
                                vk::DependencyFlagBits::eByRegion, {}, {}, pre_barriers);
 
+        vk::Rect2D fg_dst_rect{{0, 0}, extent};
         { // Draw the game
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{0.0f});
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
@@ -1257,6 +1265,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                 }
                 const auto imgRect = FitImage(fit_menu?16:game_width,fit_menu?9:game_height,
                     (s32)contentArea.x,(s32)contentArea.y);
+                fg_dst_rect = imgRect;
                 ImVec2 offset{
                     static_cast<float>(imgRect.offset.x),
                     static_cast<float>(imgRect.offset.y),
@@ -1277,6 +1286,12 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             ImGui::PopStyleVar(3);
             ImGui::PopStyleColor();
         }
+        DlssFg::BeforePresent(cmdbuf, frame->id, frame->fg_token, frame->fg_valid,
+                              is_reusing_frame, is_game_frame, extent,
+                              swapchain.GetHDR() ? vk::Format::eA2B10G10R10UnormPack32
+                                                 : swapchain.GetSurfaceFormat().format,
+                              fg_dst_rect.offset.x, fg_dst_rect.offset.y,
+                              s32(fg_dst_rect.extent.width), s32(fg_dst_rect.extent.height));
         ImGui::Core::Render(cmdbuf, swapchain_image_view, swapchain.GetExtent());
         TlgOverlay::SetHdrOutput(swapchain.GetHDR());
         TlgOverlay::SetPresentIsGameFrame(!is_reusing_frame && is_game_frame);   // the benchmark panel times game frames
@@ -1373,10 +1388,12 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
 
     // Present to swapchain.
     bool recreate_after_present=false;
+    DlssFg::MarkPresentStart(frame->fg_token);
     {
         std::scoped_lock submit_lock{Scheduler::submit_mutex};
         recreate_after_present=!swapchain.Present();
     }
+    DlssFg::MarkPresentEnd(frame->fg_token);
     // Queue drain submits take submit_mutex themselves and wait outside it.
     if(recreate_after_present && window.CanPresent())swapchain.Recreate(window.GetWidth(),window.GetHeight());
 

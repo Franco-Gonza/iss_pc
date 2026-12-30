@@ -138,6 +138,10 @@ struct Values {
     /// DLSS (tlg_dlss.dll, NVIDIA RTX) is ready, or why not (null before the device exists).
     std::atomic<bool> dlss_supported{false};
     std::atomic<const char*> dlss_problem{nullptr};
+    /// NVIDIA DLSS Frame Generation via Streamline (renderer v2, sl.interposer.dll + sl.dlss_g.dll).
+    std::atomic<bool> dlss_fg{false};
+    std::atomic<bool> dlss_fg_supported{false};
+    std::atomic<const char*> dlss_fg_problem{nullptr};
 
     /// Fix switches that apply on the next start (the launcher turns them into TLG_BPnn /
     /// TLG_<NAME> variables): bp01..bp32 and the A/B keys of ExtraKeys(). -1 = not in tlg.ini

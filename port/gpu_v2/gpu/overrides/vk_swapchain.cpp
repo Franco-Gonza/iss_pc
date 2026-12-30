@@ -17,6 +17,7 @@
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "tlg_settings.h"
 #include "tlg_graphics.h"
+#include "iss_dlss_fg.h"
 #include "swapchain_policy.h"
 #include "swapchain_drain.h"
 #include "iss_frame_log.h"
@@ -160,7 +161,7 @@ void Swapchain::Create(u32 width_, u32 height_) {
     // with Mailbox on this driver, while FIFO acquires successfully. Keep the
     // user's normal presentation policy outside explicit exclusive mode.
     FindPresentMode();
-    if(window.WantsExclusive())present_mode=vk::PresentModeKHR::eFifo;
+    if(window.WantsExclusive() && !DlssFg::Loaded())present_mode=vk::PresentModeKHR::eFifo;
 
     const std::array queue_family_indices = {
         instance.GetGraphicsQueueFamilyIndex(),
@@ -197,7 +198,7 @@ void Swapchain::Create(u32 width_, u32 height_) {
     VkSurfaceFullScreenExclusiveInfoEXT mode_info{VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT};
     mode_info.fullScreenExclusive=VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT;
     mode_info.pNext=&monitor_info;
-    if(exclusive_requested && g_iss_full_screen_exclusive){
+    if(exclusive_requested && g_iss_full_screen_exclusive && !DlssFg::Loaded()){
         const HWND hwnd=static_cast<HWND>(window.GetWindowInfo().render_surface);
         monitor_info.hmonitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
         VkPhysicalDeviceSurfaceInfo2KHR surface_info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR};
@@ -234,6 +235,7 @@ void Swapchain::Create(u32 width_, u32 height_) {
 
     SetupImages();
     RefreshSemaphores();
+    DlssFg::OnSwapchainReady(image_count);
 }
 
 void Swapchain::Recreate(u32 width_, u32 height_) {
@@ -284,7 +286,7 @@ bool Swapchain::AcquireNextImage() {
     static const bool use_fence = [] {
         const char* p = std::getenv("ISS_PRESENT_ACQUIRE_FENCE");
         return !p || p[0] != '0';
-    }();
+    }() && !DlssFg::Loaded();
     vk::Device device = instance.GetDevice();
     if (use_fence && !acquire_fence) {
         auto [fence_result, fence] = device.createFence({});
@@ -531,6 +533,14 @@ void Swapchain::FindPresentMode() {
                     vk::to_string(present_mode), vk::to_string(fallback));
         present_mode = fallback;
     }
+    if (DlssFg::Loaded() &&
+        (present_mode == vk::PresentModeKHR::eFifo || present_mode == vk::PresentModeKHR::eFifoRelaxed)) {
+        if (std::ranges::find(modes, vk::PresentModeKHR::eMailbox) != modes.cend()) {
+            present_mode = vk::PresentModeKHR::eMailbox;
+        } else if (std::ranges::find(modes, vk::PresentModeKHR::eImmediate) != modes.cend()) {
+            present_mode = vk::PresentModeKHR::eImmediate;
+        }
+    }
 }
 
 void Swapchain::SetSurfaceProperties() {
@@ -569,6 +579,7 @@ void Swapchain::SetSurfaceProperties() {
 void Swapchain::Destroy() {
     vk::Device device = instance.GetDevice();
     ReleaseExclusive();
+    DlssFg::ReleaseSwapchainSlots();
     const auto wait_result = WaitForSwapchainIdle(instance);
     if (wait_result != vk::Result::eSuccess) {
         LOG_WARNING(Render_Vulkan, "Failed to wait for device to become idle: {}",

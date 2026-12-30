@@ -18,6 +18,7 @@
 #include "infamous_renderer/native_instanced_feature.h"
 #include "native_gbuffer.h"
 #include "iss_temporal_dlss.h"
+#include "iss_dlss_fg.h"
 #include "shader_salt.h"
 #include "iss_commit_note.h"
 
@@ -209,11 +210,13 @@ Instance::Instance(Frontend::WindowSDL& window, s32 physical_device_index,
     CollectPhysicalMemoryInfo();
     CollectImageFormatInfo();
     CollectToolingInfo();
+    DlssFg::OnDeviceCreated(*instance, physical_device, *device, allocator);
 }
 
 Instance::~Instance() {
     iss::native_geometry::UnregisterIndirectFirstInstanceFeature(*this);
     ImGui::Core::Shutdown(GetDevice());
+    DlssFg::Shutdown();
     vmaDestroyAllocator(allocator);
 }
 

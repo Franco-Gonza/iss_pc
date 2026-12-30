@@ -269,6 +269,7 @@ set(OVERRIDES
     video_core/amdgpu/liverpool.cpp=liverpool.cpp
     video_core/page_manager.cpp=page_manager.cpp
     video_core/renderer_vulkan/vk_instance.cpp=vk_instance.cpp
+    video_core/renderer_vulkan/vk_platform.cpp=vk_platform.cpp
     video_core/renderer_vulkan/vk_resource_pool.cpp=vk_resource_pool.cpp
     video_core/buffer_cache/buffer.cpp=buffer.cpp
     video_core/renderer_vulkan/vk_presenter.cpp=vk_presenter.cpp
@@ -329,7 +330,8 @@ target_include_directories(issgpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/compat ${C
     ${PORT}/third_party/imgui/backends ${PORT}/.. ${SRC}/core/libraries/gnmdriver ${SRC} ${SRC}/..
     ${SHADER_INCLUDE} ${PORT}/third_party/gcn/include ${PORT}/third_party/half/include
     ${PORT}/third_party/magic_enum/include ${PORT}/third_party/magic_enum/include/magic_enum
-    ${PORT}/third_party/imgui ${PORT}/third_party/xbyak ${PORT} ${PORT}/third_party/miniz ${PORT}/third_party/vulkan-headers/include)
+    ${PORT}/third_party/imgui ${PORT}/third_party/xbyak ${PORT} ${PORT}/third_party/miniz ${PORT}/third_party/vulkan-headers/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/streamline/include)
 # This port's interface headers (tlg_overlay.h...), after the renderer's own shims: the names they
 # share (core/memory.h, sdl_window.h) are the renderer's.
 target_include_directories(issgpu PRIVATE ${PORT}/shim)

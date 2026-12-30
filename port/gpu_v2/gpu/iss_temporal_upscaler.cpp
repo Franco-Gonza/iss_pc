@@ -17,6 +17,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "iss_temporal_dlss.h"
+#include "iss_dlss_fg.h"
 #include "iss_temporal_math.h"
 #include "tlg_settings.h"
 #include "video_core/host_shaders/iss_camera_motion_comp.h"
@@ -928,6 +929,28 @@ void Upscaler::Impl::Resolve(const Frame& frame, const DepthTargets& depth_targe
                          vk::ImageLayout::eTransferDstOptimal, region, vk::Filter::eNearest);
         target.flags |= VideoCore::ImageFlagBits::GpuModified;
         target.flags &= ~VideoCore::ImageFlagBits::Dirty;
+    }
+
+    if (DlssFg::Usable() && TlgSettings::Get().dlss_fg.load(std::memory_order_relaxed)) {
+        DlssFg::MarkerCaptureInfo fg_cap{};
+        fg_cap.depth_image = depth.GetImage();
+        fg_cap.depth_format = depth.info.pixel_format;
+        fg_cap.motion_image = vk::Image(motion_image);
+        fg_cap.hudless_image = vk::Image(output_image);
+        fg_cap.render_width = w;
+        fg_cap.render_height = h;
+        fg_cap.output_width = ow;
+        fg_cap.output_height = oh;
+        fg_cap.frame_id = frame.frame_id;
+        fg_cap.depth_inverted = inverted;
+        fg_cap.reset = reset;
+        fg_cap.jitter[0] = jitter[0];
+        fg_cap.jitter[1] = jitter[1];
+        fg_cap.near_z = frame.near_z;
+        fg_cap.far_z = frame.far_z;
+        fg_cap.fov_y = frame.fov_y;
+        fg_cap.reproject = reproject;
+        DlssFg::CaptureOnMarker(cmdbuf, fg_cap);
     }
 
     previous_view_proj = frame.view_proj;

@@ -425,6 +425,9 @@ std::string OverlayText() {
     } else if (s.fsr1) {
         sample.upscaler = "FSR 1";
     }
+    if (s.dlss_fg && s.dlss_fg_supported) {
+        sample.upscaler += " + FG";
+    }
 #endif
     return P::Format(sample, items, s.overlay_layout == 0);
 }
@@ -520,6 +523,9 @@ void ImageTab() {
                                            : TL("The game draws at the output size divided by this ratio and FSR 3.1 rebuilds the output image. Native keeps the internal resolution chosen in the Native rendering tab.",
                                                 "O jogo desenha no tamanho da saída dividido por essa razão e o FSR 3.1 reconstrói a imagem de saída. Nativo mantém a resolução interna escolhida na aba Renderização nativa."));
         ImGui::EndDisabled();
+        CheckRow("NVIDIA DLSS Frame Generation (2x)", s.dlss_fg,
+                 s.dlss_fg_problem.load() ? s.dlss_fg_problem.load()
+                                          : "Generates 1 AI frame per rendered frame via NVIDIA Streamline (requires GeForce RTX 40+, HAGS enabled, Temporal upscaler on, and Streamline DLLs; takes effect on restart if enabled after launch).");
 #endif
         ImGui::EndTable();
     }

@@ -36,6 +36,8 @@ struct Frame {
     u64 ready_tick;
     bool is_hdr{false};
     u8 id{};
+    void* fg_token{nullptr};
+    bool fg_valid{false};
 
     ImTextureID imgui_texture;
 };
