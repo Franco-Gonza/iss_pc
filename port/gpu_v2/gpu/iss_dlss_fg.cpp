@@ -891,19 +891,11 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
                           vk::AccessFlagBits2::eTransferWrite);
         }
 
-        const bool use_post_image = is_hdr && post_image && post_width > 0 && post_height > 0;
-        if (use_post_image) {
-            RecordBarrier(cmdbuf, post_image, vk::ImageAspectFlagBits::eColor,
-                          vk::ImageLayout::eShaderReadOnlyOptimal, all,
-                          vk::AccessFlagBits2::eShaderRead, vk::ImageLayout::eTransferSrcOptimal,
-                          xfer, vk::AccessFlagBits2::eTransferRead);
-        }
         const vk::ImageBlit blit{
             .srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
             .srcOffsets = std::array<vk::Offset3D, 2>{
                 vk::Offset3D{0, 0, 0},
-                vk::Offset3D{s32(use_post_image ? post_width : slot.meta.output_width),
-                             s32(use_post_image ? post_height : slot.meta.output_height), 1},
+                vk::Offset3D{s32(slot.meta.output_width), s32(slot.meta.output_height), 1},
             },
             .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
             .dstOffsets = std::array<vk::Offset3D, 2>{
@@ -911,17 +903,13 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
                 vk::Offset3D{dst_x + dst_w, dst_y + dst_h, 1},
             },
         };
-        cmdbuf.blitImage(use_post_image ? post_image : vk::Image{slot.hudless.image},
-                         vk::ImageLayout::eTransferSrcOptimal,
+        (void)post_image;
+        (void)post_width;
+        (void)post_height;
+        (void)is_hdr;
+        cmdbuf.blitImage(vk::Image{slot.hudless.image}, vk::ImageLayout::eTransferSrcOptimal,
                          vk::Image{slot.hudless_sc.image}, vk::ImageLayout::eTransferDstOptimal,
                          blit, vk::Filter::eLinear);
-        if (use_post_image) {
-            RecordBarrier(cmdbuf, post_image, vk::ImageAspectFlagBits::eColor,
-                          vk::ImageLayout::eTransferSrcOptimal, xfer,
-                          vk::AccessFlagBits2::eTransferRead,
-                          vk::ImageLayout::eShaderReadOnlyOptimal, all,
-                          vk::AccessFlagBits2::eShaderRead);
-        }
         RecordBarrier(cmdbuf, vk::Image{slot.hudless_sc.image}, vk::ImageAspectFlagBits::eColor,
                       vk::ImageLayout::eTransferDstOptimal, xfer,
                       vk::AccessFlagBits2::eTransferWrite, vk::ImageLayout::eGeneral, all,
