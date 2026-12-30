@@ -97,11 +97,8 @@ struct State {
     std::wstring exe_dir;
     std::wstring log_dir;
 
-    std::vector<FgSlot> pool;
-    std::vector<int> frame_slot_idx;
-    int pending_idx = -1;
-    size_t pool_cursor = 0;
-    bool need_fg_reset = true;
+    FgSlot pending_slot{};
+    std::vector<FgSlot> frame_slots;
     std::string problem;
 };
 
@@ -579,28 +576,21 @@ void OnSwapchainReady(u32 image_count) {
     if (!s.loaded) {
         return;
     }
-    for (auto& slot : s.pool) {
+    for (auto& slot : s.frame_slots) {
         DestroySlot(s, slot);
     }
-    s.pool.clear();
-    s.pool.resize(std::max<u32>(image_count + 4, 6));
-    s.frame_slot_idx.assign(image_count, -1);
-    s.pending_idx = -1;
-    s.pool_cursor = 0;
-    s.need_fg_reset = true;
+    s.frame_slots.clear();
+    s.frame_slots.resize(image_count);
 }
 
 void ReleaseSwapchainSlots() {
     auto& s = GetState();
     std::lock_guard lock{s.mutex};
-    for (auto& slot : s.pool) {
+    DestroySlot(s, s.pending_slot);
+    for (auto& slot : s.frame_slots) {
         DestroySlot(s, slot);
     }
-    s.pool.clear();
-    s.frame_slot_idx.clear();
-    s.pending_idx = -1;
-    s.pool_cursor = 0;
-    s.need_fg_reset = true;
+    s.frame_slots.clear();
 }
 
 void Shutdown() {
@@ -609,14 +599,11 @@ void Shutdown() {
     if (!s.loaded) {
         return;
     }
-    for (auto& slot : s.pool) {
+    DestroySlot(s, s.pending_slot);
+    for (auto& slot : s.frame_slots) {
         DestroySlot(s, slot);
     }
-    s.pool.clear();
-    s.frame_slot_idx.clear();
-    s.pending_idx = -1;
-    s.pool_cursor = 0;
-    s.need_fg_reset = true;
+    s.frame_slots.clear();
 
     if (s.slShutdown) {
         s.slShutdown();
@@ -640,36 +627,11 @@ void CaptureOnMarker(vk::CommandBuffer cmdbuf, const MarkerCaptureInfo& info) {
     }
     if (!info.depth_image || !info.motion_image || !info.hudless_image ||
         info.render_width == 0 || info.render_height == 0 || info.output_width == 0 ||
-        info.output_height == 0 || s.pool.empty()) {
+        info.output_height == 0) {
         return;
     }
 
-    int write_idx = -1;
-    const size_t pool_sz = s.pool.size();
-    for (size_t off = 0; off < pool_sz; ++off) {
-        const size_t cand = (s.pool_cursor + off) % pool_sz;
-        const int ci = static_cast<int>(cand);
-        if (ci == s.pending_idx) {
-            continue;
-        }
-        bool in_use = false;
-        for (int bound : s.frame_slot_idx) {
-            if (bound == ci) {
-                in_use = true;
-                break;
-            }
-        }
-        if (!in_use) {
-            write_idx = ci;
-            s.pool_cursor = (cand + 1) % pool_sz;
-            break;
-        }
-    }
-    if (write_idx < 0) {
-        write_idx = static_cast<int>(s.pool_cursor);
-        s.pool_cursor = (s.pool_cursor + 1) % pool_sz;
-    }
-    auto& slot = s.pool[static_cast<size_t>(write_idx)];
+    auto& slot = s.pending_slot;
     const vk::ImageAspectFlags depth_copy_aspect =
         vk::ImageAspectFlagBits::eDepth |
         (HasStencilAspect(info.depth_format) ? vk::ImageAspectFlagBits::eStencil
@@ -765,7 +727,6 @@ void CaptureOnMarker(vk::CommandBuffer cmdbuf, const MarkerCaptureInfo& info) {
         slot.have_camera = true;
     }
     slot.valid = true;
-    s.pending_idx = write_idx;
 }
 
 void BeginFrame(u32 frame_id, bool is_splash, void*& out_token, bool& out_fg_valid) {
@@ -788,25 +749,16 @@ void BeginFrame(u32 frame_id, bool is_splash, void*& out_token, bool& out_fg_val
     s.slPCLSetMarker(sl::PCLMarker::eSimulationEnd, *token);
     s.slPCLSetMarker(sl::PCLMarker::eRenderSubmitStart, *token);
 
-    if (is_splash || s.pending_idx < 0 || frame_id >= s.frame_slot_idx.size()) {
-        s.pending_idx = -1;
+    if (is_splash || !s.pending_slot.valid || frame_id >= s.frame_slots.size()) {
+        s.pending_slot.valid = false;
         return;
     }
 
-    const int bound = s.pending_idx;
-    s.pending_idx = -1;
-    auto& slot = s.pool[static_cast<size_t>(bound)];
-    if (!slot.valid) {
-        return;
-    }
-    s.frame_slot_idx[frame_id] = bound;
+    std::swap(s.frame_slots[frame_id], s.pending_slot);
+    s.pending_slot.valid = false;
 
     sl::Constants consts{};
-    FillCameraConstants(consts, slot);
-    if (s.need_fg_reset) {
-        consts.reset = sl::Boolean::eTrue;
-        s.need_fg_reset = false;
-    }
+    FillCameraConstants(consts, s.frame_slots[frame_id]);
     s.slSetConstants(consts, *token, sl::ViewportHandle{kViewportId});
     out_fg_valid = true;
 }
@@ -821,8 +773,7 @@ void AfterRenderSubmit(void* token) {
 
 void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool fg_valid,
                    bool is_reusing_frame, bool is_game_frame, vk::Extent2D sc_extent,
-                   vk::Format sc_format, s32 dst_x, s32 dst_y, s32 dst_w, s32 dst_h,
-                   vk::Image post_image, u32 post_width, u32 post_height, bool is_hdr) {
+                   vk::Format sc_format, s32 dst_x, s32 dst_y, s32 dst_w, s32 dst_h) {
     auto& s = GetState();
     std::lock_guard lock{s.mutex};
     if (!s.loaded || !s.usable) {
@@ -837,7 +788,7 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
         }
         io_token = token;
         sl::Constants dummy{};
-        dummy.reset = is_game_frame ? sl::Boolean::eFalse : sl::Boolean::eTrue;
+        dummy.reset = sl::Boolean::eTrue;
         dummy.mvecScale = {1.0f, 1.0f};
         dummy.cameraNear = 0.1f;
         dummy.cameraFar = 1.0e5f;
@@ -853,16 +804,13 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
         s.slSetConstants(dummy, *token, sl::ViewportHandle{kViewportId});
     }
 
-    const int bound_idx =
-        frame_id < s.frame_slot_idx.size() ? s.frame_slot_idx[frame_id] : -1;
     const bool want_fg = !is_reusing_frame && is_game_frame && fg_valid &&
                          TlgSettings::Get().dlss_fg.load(std::memory_order_relaxed) &&
-                         bound_idx >= 0 && static_cast<size_t>(bound_idx) < s.pool.size() &&
-                         s.pool[static_cast<size_t>(bound_idx)].valid &&
+                         frame_id < s.frame_slots.size() && s.frame_slots[frame_id].valid &&
                          sc_extent.width > 0 && sc_extent.height > 0 && dst_w > 0 && dst_h > 0;
 
     if (want_fg) {
-        auto& slot = s.pool[static_cast<size_t>(bound_idx)];
+        auto& slot = s.frame_slots[frame_id];
         if (!EnsureSlotImage(s, slot.hudless_sc, sc_extent.width, sc_extent.height, sc_format,
                              vk::ImageUsageFlagBits::eTransferDst |
                                  vk::ImageUsageFlagBits::eTransferSrc |
@@ -891,19 +839,11 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
                           vk::AccessFlagBits2::eTransferWrite);
         }
 
-        const bool use_post_image = is_hdr && post_image && post_width > 0 && post_height > 0;
-        if (use_post_image) {
-            RecordBarrier(cmdbuf, post_image, vk::ImageAspectFlagBits::eColor,
-                          vk::ImageLayout::eShaderReadOnlyOptimal, all,
-                          vk::AccessFlagBits2::eShaderRead, vk::ImageLayout::eTransferSrcOptimal,
-                          xfer, vk::AccessFlagBits2::eTransferRead);
-        }
         const vk::ImageBlit blit{
             .srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
             .srcOffsets = std::array<vk::Offset3D, 2>{
                 vk::Offset3D{0, 0, 0},
-                vk::Offset3D{s32(use_post_image ? post_width : slot.meta.output_width),
-                             s32(use_post_image ? post_height : slot.meta.output_height), 1},
+                vk::Offset3D{s32(slot.meta.output_width), s32(slot.meta.output_height), 1},
             },
             .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
             .dstOffsets = std::array<vk::Offset3D, 2>{
@@ -911,17 +851,9 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
                 vk::Offset3D{dst_x + dst_w, dst_y + dst_h, 1},
             },
         };
-        cmdbuf.blitImage(use_post_image ? post_image : vk::Image{slot.hudless.image},
-                         vk::ImageLayout::eTransferSrcOptimal,
+        cmdbuf.blitImage(vk::Image{slot.hudless.image}, vk::ImageLayout::eTransferSrcOptimal,
                          vk::Image{slot.hudless_sc.image}, vk::ImageLayout::eTransferDstOptimal,
                          blit, vk::Filter::eLinear);
-        if (use_post_image) {
-            RecordBarrier(cmdbuf, post_image, vk::ImageAspectFlagBits::eColor,
-                          vk::ImageLayout::eTransferSrcOptimal, xfer,
-                          vk::AccessFlagBits2::eTransferRead,
-                          vk::ImageLayout::eShaderReadOnlyOptimal, all,
-                          vk::AccessFlagBits2::eShaderRead);
-        }
         RecordBarrier(cmdbuf, vk::Image{slot.hudless_sc.image}, vk::ImageAspectFlagBits::eColor,
                       vk::ImageLayout::eTransferDstOptimal, xfer,
                       vk::AccessFlagBits2::eTransferWrite, vk::ImageLayout::eGeneral, all,
@@ -956,7 +888,7 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
         opts.mode = sl::DLSSGMode::eOn;
         opts.numFramesToGenerate = 1;
         opts.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
-        opts.numBackBuffers = static_cast<uint32_t>(s.frame_slot_idx.size());
+        opts.numBackBuffers = static_cast<uint32_t>(s.frame_slots.size());
         opts.mvecDepthWidth = slot.meta.render_width;
         opts.mvecDepthHeight = slot.meta.render_height;
         opts.colorWidth = sc_extent.width;
@@ -977,9 +909,6 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
     }
 
     // Not generating this frame: clear tags and suspend interpolation while retaining resources.
-    if (!is_reusing_frame) {
-        s.need_fg_reset = true;
-    }
     const sl::ResourceTag null_tags[] = {
         sl::ResourceTag{nullptr, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilPresent},
         sl::ResourceTag{nullptr, sl::kBufferTypeMotionVectors,
@@ -1071,7 +1000,7 @@ void BeginFrame(u32, bool, void*& out_token, bool& out_fg_valid) {
 }
 void AfterRenderSubmit(void*) {}
 void BeforePresent(vk::CommandBuffer, u32, void*&, bool, bool, bool, vk::Extent2D, vk::Format,
-                   s32, s32, s32, s32, vk::Image, u32, u32, bool) {}
+                   s32, s32, s32, s32) {}
 void MarkPresentStart(void*) {}
 void MarkPresentEnd(void*) {}
 

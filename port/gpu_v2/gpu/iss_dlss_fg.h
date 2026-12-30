@@ -72,9 +72,7 @@ void AfterRenderSubmit(void* token);
 /// Called in Presenter::Present on present_scheduler's command buffer before flush/present.
 void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool fg_valid,
                    bool is_reusing_frame, bool is_game_frame, vk::Extent2D sc_extent,
-                   vk::Format sc_format, s32 dst_x, s32 dst_y, s32 dst_w, s32 dst_h,
-                   vk::Image post_image = {}, u32 post_width = 0, u32 post_height = 0,
-                   bool is_hdr = false);
+                   vk::Format sc_format, s32 dst_x, s32 dst_y, s32 dst_w, s32 dst_h);
 
 /// Wrap swapchain.Present() with Reflex present markers using the frame's token.
 void MarkPresentStart(void* token);
