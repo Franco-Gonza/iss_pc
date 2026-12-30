@@ -1291,7 +1291,8 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
                               swapchain.GetHDR() ? vk::Format::eA2B10G10R10UnormPack32
                                                  : swapchain.GetSurfaceFormat().format,
                               fg_dst_rect.offset.x, fg_dst_rect.offset.y,
-                              s32(fg_dst_rect.extent.width), s32(fg_dst_rect.extent.height));
+                              s32(fg_dst_rect.extent.width), s32(fg_dst_rect.extent.height),
+                              frame->image, frame->width, frame->height, frame->is_hdr);
         ImGui::Core::Render(cmdbuf, swapchain_image_view, swapchain.GetExtent());
         TlgOverlay::SetHdrOutput(swapchain.GetHDR());
         TlgOverlay::SetPresentIsGameFrame(!is_reusing_frame && is_game_frame);   // the benchmark panel times game frames
