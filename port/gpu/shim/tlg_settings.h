@@ -142,6 +142,8 @@ struct Values {
     std::atomic<bool> dlss_fg{false};
     std::atomic<bool> dlss_fg_supported{false};
     std::atomic<const char*> dlss_fg_problem{nullptr};
+    std::atomic<bool> dlss_fg_active{false};
+    std::atomic<float> dlss_fg_fps_mult{1.0f};
 
     /// Fix switches that apply on the next start (the launcher turns them into TLG_BPnn /
     /// TLG_<NAME> variables): bp01..bp32 and the A/B keys of ExtraKeys(). -1 = not in tlg.ini

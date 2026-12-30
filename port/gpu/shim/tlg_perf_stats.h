@@ -32,6 +32,8 @@ inline constexpr unsigned DefaultItems = Fps | FrameTime | Gpu | Vram;
 
 struct Sample {
     float fps = 0.0f, frame_ms = 0.0f;
+    bool fg_active = false;
+    float fg_base_fps = 0.0f;
     std::string upscaler;
     std::string gpu_name;
     float gpu_percent = -1.0f, cpu_percent = -1.0f;
@@ -66,7 +68,12 @@ inline std::string Format(const Sample& s, unsigned mask, bool row) {
         }
     };
     if (mask & Fps) {
-        std::snprintf(part, sizeof(part), "%.0f FPS", s.fps);
+        if (s.fg_active && s.fg_base_fps > 0.0f) {
+            std::snprintf(part, sizeof(part), "%.0f FPS (FG %.0f->%.0f)", s.fps, s.fg_base_fps,
+                          s.fps);
+        } else {
+            std::snprintf(part, sizeof(part), "%.0f FPS", s.fps);
+        }
         add();
     }
     if (mask & FrameTime) {

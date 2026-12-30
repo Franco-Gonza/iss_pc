@@ -415,7 +415,8 @@ std::string OverlayText() {
         P::Start(*overlay_instance);
     }
     P::Sample sample = P::Latest();
-    sample.fps = frame_ms_avg > 0.0f ? 1000.0f / frame_ms_avg : 0.0f;
+    const float base_fps = frame_ms_avg > 0.0f ? 1000.0f / frame_ms_avg : 0.0f;
+    sample.fps = base_fps;
     sample.frame_ms = frame_ms_avg;
     sample.upscaler = UpscalerLabel(s.upscaler);
 #ifdef TLG_RENDERER_V2
@@ -425,8 +426,18 @@ std::string OverlayText() {
     } else if (s.fsr1) {
         sample.upscaler = "FSR 1";
     }
+    const bool fg_live =
+        s.dlss_fg && s.dlss_fg_supported && s.dlss_fg_active.load(std::memory_order_relaxed);
+    const float fg_mult =
+        fg_live ? std::max(1.0f, s.dlss_fg_fps_mult.load(std::memory_order_relaxed)) : 1.0f;
+    if (fg_live && fg_mult > 1.05f && base_fps > 0.0f) {
+        sample.fg_active = true;
+        sample.fg_base_fps = base_fps;
+        sample.fps = base_fps * fg_mult;
+        sample.frame_ms = frame_ms_avg / fg_mult;
+    }
     if (s.dlss_fg && s.dlss_fg_supported) {
-        sample.upscaler += " + FG";
+        sample.upscaler += fg_live ? " + FG" : " + FG (standby)";
     }
 #endif
     return P::Format(sample, items, s.overlay_layout == 0);

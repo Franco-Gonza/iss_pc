@@ -47,6 +47,15 @@ int main() {
     unknown.ram_used_gb = 2.0;
     assert(P::Format(unknown, P::Ram, true) == "RAM 2.0 GB");
 
+    P::Sample fg = s;
+    fg.fps = 120.0f;
+    fg.fg_active = true;
+    fg.fg_base_fps = 60.0f;
+    fg.frame_ms = 8.33f;
+    fg.upscaler = "DLSS + FG";
+    assert(P::Format(fg, P::DefaultItems | P::Upscaler, true) ==
+           "120 FPS (FG 60->120)   8.3 ms   DLSS + FG   RTX 4070 87%   VRAM 5.4 / 12.0 GB");
+
     const char* path = "perf-overlay-test.ini";
     {
         std::ofstream out(path);

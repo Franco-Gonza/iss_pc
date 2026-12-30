@@ -611,6 +611,8 @@ void Shutdown() {
     s.usable = false;
     s.active_now = false;
     s.loaded = false;
+    TlgSettings::Get().dlss_fg_active.store(false, std::memory_order_relaxed);
+    TlgSettings::Get().dlss_fg_fps_mult.store(1.0f, std::memory_order_relaxed);
     s.vk_instance = VK_NULL_HANDLE;
     s.vk_physical = VK_NULL_HANDLE;
     s.vk_device = VK_NULL_HANDLE;
@@ -920,6 +922,8 @@ void BeforePresent(vk::CommandBuffer cmdbuf, u32 frame_id, void*& io_token, bool
     opts.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
     s.slDLSSGSetOptions(sl::ViewportHandle{kViewportId}, opts);
     s.active_now = false;
+    TlgSettings::Get().dlss_fg_active.store(false, std::memory_order_relaxed);
+    TlgSettings::Get().dlss_fg_fps_mult.store(1.0f, std::memory_order_relaxed);
 }
 
 void MarkPresentStart(void* token) {
@@ -931,8 +935,43 @@ void MarkPresentStart(void* token) {
 
 void MarkPresentEnd(void* token) {
     auto& s = GetState();
-    if (s.loaded && s.usable && token && s.slPCLSetMarker) {
+    auto& settings = TlgSettings::Get();
+    if (!s.loaded || !s.usable) {
+        settings.dlss_fg_active.store(false, std::memory_order_relaxed);
+        settings.dlss_fg_fps_mult.store(1.0f, std::memory_order_relaxed);
+        return;
+    }
+    if (token && s.slPCLSetMarker) {
         s.slPCLSetMarker(sl::PCLMarker::ePresentEnd, *static_cast<sl::FrameToken*>(token));
+    }
+    if (!s.slDLSSGGetState) {
+        return;
+    }
+    sl::DLSSGState fg_state{};
+    if (s.slDLSSGGetState(sl::ViewportHandle{kViewportId}, fg_state, nullptr) != sl::Result::eOk) {
+        return;
+    }
+    if (s.active_now && fg_state.status != sl::DLSSGStatus::eOk) {
+        static uint32_t last_warn_status = 0;
+        const uint32_t code = static_cast<uint32_t>(fg_state.status);
+        if (code != last_warn_status) {
+            last_warn_status = code;
+            LOG_WARNING(Render_Vulkan, "DLSS-G: state status reported error mask 0x{:x}", code);
+        }
+    }
+    const bool presenting_fg = s.active_now && fg_state.status == sl::DLSSGStatus::eOk &&
+                               fg_state.numFramesActuallyPresented > 1;
+    settings.dlss_fg_active.store(presenting_fg, std::memory_order_relaxed);
+    if (!s.active_now || fg_state.status != sl::DLSSGStatus::eOk) {
+        settings.dlss_fg_fps_mult.store(1.0f, std::memory_order_relaxed);
+        return;
+    }
+    if (fg_state.numFramesActuallyPresented >= 1) {
+        const float sample_mult =
+            static_cast<float>(std::min<uint32_t>(fg_state.numFramesActuallyPresented, 6u));
+        const float prev = settings.dlss_fg_fps_mult.load(std::memory_order_relaxed);
+        const float next = prev <= 1.0f ? sample_mult : (prev * 0.90f + sample_mult * 0.10f);
+        settings.dlss_fg_fps_mult.store(std::max(1.0f, next), std::memory_order_relaxed);
     }
 }
 
