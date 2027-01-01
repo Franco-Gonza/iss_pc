@@ -128,6 +128,9 @@ int iss_temporal_installed(void);
 void iss_temporal_set_renderer_ready(int ready);
 /* Halton phases, 1 .. ISS_TEMPORAL_MAX_PHASES (default 8). FSR 3.1 asks for 8 * (display / render)^2. */
 void iss_temporal_set_phases(uint32_t phases);
+/* Enables or disables sub-pixel Halton camera jitter (1 by default; 0 zeroes jitter while keeping
+ * the temporal pass and markers active). Safe from any thread. */
+void iss_temporal_set_jitter(int enabled);
 /* The newest frame opened (0 before the first). */
 uint32_t iss_temporal_latest_seq(void);
 /* Copies frame `seq` into *out; 0 when it is too old or not opened yet. Safe from any thread. */

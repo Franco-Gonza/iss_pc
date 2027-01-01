@@ -751,11 +751,25 @@ void Upscaler::Impl::Resolve(const Frame& frame, const DepthTargets& depth_targe
         const double ratio = static_cast<double>(ow) / static_cast<double>(w);
         const u32 phases = static_cast<u32>(std::clamp(std::ceil(8.0 * ratio * ratio), 8.0, 256.0));
         iss_temporal_set_phases(phases);
+        // Native 1:1 mode disables sub-pixel Halton jitter by default to prevent residual screen
+        // trembling when the temporal backend runs in DLAA; upscaling keeps jitter enabled.
+        // TLG_ISS_TEMPORAL_JITTER=0/1 overrides the mode default.
+        static const int jitter_override = []() -> int {
+            const char* env = std::getenv("TLG_ISS_TEMPORAL_JITTER");
+            if (!env || !env[0]) {
+                return -1;
+            }
+            return env[0] != '0' ? 1 : 0;
+        }();
+        const bool jitter_on = jitter_override >= 0 ? (jitter_override != 0) : (ow > w);
+        iss_temporal_set_jitter(jitter_on ? 1 : 0);
         mip_bias.store(ow > w ? std::clamp(static_cast<float>(std::log2(1.0 / ratio)) - 1.0f, -3.0f, 0.0f) : 0.0f,
                        std::memory_order_relaxed);
         if (ow > w) {
-            LOG_INFO(Render_Vulkan, "IssTemporal: {} jitter phases, scene texture LOD bias {:.2f}", phases,
-                     mip_bias.load(std::memory_order_relaxed));
+            LOG_INFO(Render_Vulkan, "IssTemporal: {} jitter phases, scene texture LOD bias {:.2f}, jitter {}", phases,
+                     mip_bias.load(std::memory_order_relaxed), jitter_on ? "on" : "off");
+        } else {
+            LOG_INFO(Render_Vulkan, "IssTemporal: 1:1 native AA, camera jitter {}", jitter_on ? "on" : "off");
         }
         reset = true;
     }

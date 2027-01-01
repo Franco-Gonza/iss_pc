@@ -133,7 +133,7 @@ typedef struct IssTemporalState {
     volatile uint8_t active;    /* installed and the renderer ready: the stubs read this byte */
     volatile uint8_t ready;
     uint8_t installed;
-    uint8_t spare;
+    volatile uint8_t jitter_off; /* 1: keep temporal pass/markers active with zero Halton jitter */
     volatile uint32_t phases;   /* Halton phases; 0 = 8 */
     uint32_t phase;
     volatile uint32_t seq;      /* last frame opened */
@@ -203,7 +203,7 @@ static ISS_TEMPORAL_ABI void iss_temporal_begin_frame(float *window) {
     uint32_t width = iss_temporal_read32(image + ISS_TEMPORAL_RENDER_SIZE);
     uint32_t height = iss_temporal_read32(image + ISS_TEMPORAL_RENDER_SIZE + 4);
     const int no_aa = image[ISS_TEMPORAL_FRAME_OBJECT + ISS_TEMPORAL_NO_AA_FLAG] != 0;
-    const int jitter = !no_aa && width && height;
+    const int jitter = !no_aa && !s->jitter_off && width && height;
     uint32_t phases = s->phases ? s->phases : 8;
     if (phases > ISS_TEMPORAL_MAX_PHASES) phases = ISS_TEMPORAL_MAX_PHASES;
     float jx = 0.0f, jy = 0.0f;

@@ -283,6 +283,12 @@ static void TestFrameLifecycle() {
     iss_temporal_begin_frame(window);
     CHECK(Near(window[0], -1.0f) && Near(window[1], -1.0f) && Near(window[2], 1.0f) && Near(window[3], 1.0f));
     CHECK(iss_temporal_copy_frame(s.seq, &f) == 1 && Near(f.jitter[0], 0.0f) && Near(f.jitter[1], 0.0f));
+    // jitter_off=1 (1:1 native AA): zeroes Halton jitter while keeping temporal frame active
+    fake_image[ISS_TEMPORAL_FRAME_OBJECT + ISS_TEMPORAL_NO_AA_FLAG] = 0;
+    s.jitter_off = 1;
+    iss_temporal_begin_frame(window);
+    CHECK(Near(window[0], -1.0f) && Near(window[1], -1.0f) && Near(window[2], 1.0f) && Near(window[3], 1.0f));
+    CHECK(iss_temporal_copy_frame(s.seq, &f) == 1 && Near(f.jitter[0], 0.0f) && Near(f.jitter[1], 0.0f));
     s = IssTemporalState{};
 }
 

@@ -953,6 +953,9 @@ void iss_temporal_set_renderer_ready(int ready) {
 void iss_temporal_set_phases(uint32_t phases) {
     iss_temporal_state.phases = phases < 1 ? 1 : phases > ISS_TEMPORAL_MAX_PHASES ? ISS_TEMPORAL_MAX_PHASES : phases;
 }
+void iss_temporal_set_jitter(int enabled) {
+    iss_temporal_state.jitter_off = enabled ? 0 : 1;
+}
 uint32_t iss_temporal_latest_seq(void) { return iss_temporal_state.seq; }
 int iss_temporal_get_frame(uint32_t seq, IssTemporalFrame *out) { return iss_temporal_copy_frame(seq, out); }
 
