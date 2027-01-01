@@ -666,9 +666,14 @@ void Upscaler::Impl::Resolve(const Frame& frame, const DepthTargets& depth_targe
     // preset (iss_native_output). The upscaled image then lives in an output-size twin of the anti-aliasing
     // target and the draws up to the flip are redirected to twins (RedirectColor and the others).
     bool below = false;
+    static const bool force_twins = [] {
+        const char* p = std::getenv("TLG_ISS_TEMPORAL_TWINS");
+        return p && p[0] == '1';
+    }();
     if (ow == w && oh == h && runtime_native_status() == 1) {
         const IssNativePlan* plan = runtime_native_plan();
-        if (plan->width == w && plan->height == h && (plan->output_width > w || plan->output_height > h)) {
+        const bool upscale = plan->output_width > w || plan->output_height > h;
+        if (plan->width == w && plan->height == h && (upscale || force_twins)) {
             // Same shape (a few pixels of rounding), and not larger than FSR 3 takes.
             const bool same_shape = std::abs(static_cast<double>(plan->output_width) * h -
                                              static_cast<double>(plan->output_height) * w) <=
@@ -746,9 +751,9 @@ void Upscaler::Impl::Resolve(const Frame& frame, const DepthTargets& depth_targe
         const double ratio = static_cast<double>(ow) / static_cast<double>(w);
         const u32 phases = static_cast<u32>(std::clamp(std::ceil(8.0 * ratio * ratio), 8.0, 256.0));
         iss_temporal_set_phases(phases);
-        mip_bias.store(below ? std::clamp(static_cast<float>(std::log2(1.0 / ratio)) - 1.0f, -3.0f, 0.0f) : 0.0f,
+        mip_bias.store(ow > w ? std::clamp(static_cast<float>(std::log2(1.0 / ratio)) - 1.0f, -3.0f, 0.0f) : 0.0f,
                        std::memory_order_relaxed);
-        if (below) {
+        if (ow > w) {
             LOG_INFO(Render_Vulkan, "IssTemporal: {} jitter phases, scene texture LOD bias {:.2f}", phases,
                      mip_bias.load(std::memory_order_relaxed));
         }
@@ -788,21 +793,27 @@ void Upscaler::Impl::Resolve(const Frame& frame, const DepthTargets& depth_targe
         return value && value[0] == '1';
     }();
     if (pass_through && !below) {
-        runtime.Transit(&color, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eAllTransfer,
-                        vk::AccessFlagBits2::eTransferRead);
-        runtime.Transit(&target, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eAllTransfer,
-                        vk::AccessFlagBits2::eTransferWrite);
-        runtime.FlushBarriers();
-        const vk::ImageBlit copy{
-            .srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
-            .srcOffsets = std::array<vk::Offset3D, 2>{vk::Offset3D{0, 0, 0}, vk::Offset3D{static_cast<s32>(w), static_cast<s32>(h), 1}},
-            .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
-            .dstOffsets = std::array<vk::Offset3D, 2>{vk::Offset3D{0, 0, 0}, vk::Offset3D{static_cast<s32>(ow), static_cast<s32>(oh), 1}},
-        };
-        cmdbuf.blitImage(color.GetImage(), vk::ImageLayout::eTransferSrcOptimal, target.GetImage(),
-                         vk::ImageLayout::eTransferDstOptimal, copy, vk::Filter::eNearest);
-        target.flags |= VideoCore::ImageFlagBits::GpuModified;
-        target.flags &= ~VideoCore::ImageFlagBits::Dirty;
+        if (color_id != out_id) {
+            runtime.Transit(&color, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eAllTransfer,
+                            vk::AccessFlagBits2::eTransferRead);
+            runtime.Transit(&target, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eAllTransfer,
+                            vk::AccessFlagBits2::eTransferWrite);
+            runtime.FlushBarriers();
+            const vk::ImageBlit copy{
+                .srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                .srcOffsets = std::array<vk::Offset3D, 2>{vk::Offset3D{0, 0, 0}, vk::Offset3D{static_cast<s32>(w), static_cast<s32>(h), 1}},
+                .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                .dstOffsets = std::array<vk::Offset3D, 2>{vk::Offset3D{0, 0, 0}, vk::Offset3D{static_cast<s32>(ow), static_cast<s32>(oh), 1}},
+            };
+            cmdbuf.blitImage(color.GetImage(), vk::ImageLayout::eTransferSrcOptimal, target.GetImage(),
+                             vk::ImageLayout::eTransferDstOptimal, copy, vk::Filter::eNearest);
+            RecordMemoryBarrier(cmdbuf);
+            runtime.Transit(&target, vk::ImageLayout::eGeneral, vk::PipelineStageFlagBits2::eAllCommands,
+                            vk::AccessFlagBits2::eShaderRead | vk::AccessFlagBits2::eShaderWrite);
+            runtime.FlushBarriers();
+            target.flags |= VideoCore::ImageFlagBits::GpuModified;
+            target.flags &= ~VideoCore::ImageFlagBits::Dirty;
+        }
         return;
     }
 
@@ -925,8 +936,13 @@ void Upscaler::Impl::Resolve(const Frame& frame, const DepthTargets& depth_targe
         runtime.FlushBarriers();
         barrier(vk::Image(output_image), vk::ImageLayout::eGeneral, all, rw, vk::ImageLayout::eTransferSrcOptimal,
                 vk::PipelineStageFlagBits2::eAllTransfer, vk::AccessFlagBits2::eTransferRead);
+        RecordMemoryBarrier(cmdbuf);
         cmdbuf.blitImage(vk::Image(output_image), vk::ImageLayout::eTransferSrcOptimal, target.GetImage(),
                          vk::ImageLayout::eTransferDstOptimal, region, vk::Filter::eNearest);
+        RecordMemoryBarrier(cmdbuf);
+        runtime.Transit(&target, vk::ImageLayout::eGeneral, all,
+                        vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite);
+        runtime.FlushBarriers();
         target.flags |= VideoCore::ImageFlagBits::GpuModified;
         target.flags &= ~VideoCore::ImageFlagBits::Dirty;
     }
