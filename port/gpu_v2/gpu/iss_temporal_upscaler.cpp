@@ -666,14 +666,14 @@ void Upscaler::Impl::Resolve(const Frame& frame, const DepthTargets& depth_targe
     // preset (iss_native_output). The upscaled image then lives in an output-size twin of the anti-aliasing
     // target and the draws up to the flip are redirected to twins (RedirectColor and the others).
     bool below = false;
-    static const bool force_twins = [] {
+    static const bool use_twins_1to1 = [] {
         const char* p = std::getenv("TLG_ISS_TEMPORAL_TWINS");
-        return p && p[0] == '1';
+        return !(p && p[0] == '0');
     }();
     if (ow == w && oh == h && runtime_native_status() == 1) {
         const IssNativePlan* plan = runtime_native_plan();
         const bool upscale = plan->output_width > w || plan->output_height > h;
-        if (plan->width == w && plan->height == h && (upscale || force_twins)) {
+        if (plan->width == w && plan->height == h && (upscale || use_twins_1to1)) {
             // Same shape (a few pixels of rounding), and not larger than FSR 3 takes.
             const bool same_shape = std::abs(static_cast<double>(plan->output_width) * h -
                                              static_cast<double>(plan->output_height) * w) <=
